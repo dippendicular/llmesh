@@ -17,55 +17,57 @@ rules:
   - name: Local privacy
     instruction: Use Ollama for private drafts, local-only processing, experiments, or when the user explicitly asks not to send content to a hosted provider.
 
+# Hosted model names and prices checked on 2027-01-01. Providers retire models, so recheck them.
+# Ollama models must be installed locally: ollama pull llama3.2
 models:
   openai:
-    default: gpt-4o-mini
+    default: gpt-6-luna
     alternatives:
-      - gpt-4o
-      - gpt-4.1-mini
+      - gpt-6.1-terra
+      - gpt-6.2-sol
   anthropic:
-    default: claude-3-5-haiku-latest
+    default: claude-haiku-5-5
     alternatives:
-      - claude-3-5-sonnet-latest
+      - claude-sonnet-5-6
   groq:
-    default: llama-3.1-8b-instant
+    default: openai/gpt-oss-20b
     alternatives:
-      - llama-3.3-70b-versatile
+      - openai/gpt-oss-120b
   ollama:
-    default: llama3.1
+    default: llama3.2
     alternatives:
-      - mistral
-      - qwen2.5-coder
+      - qwen3-coder
 
 pricing:
   openai:
-    gpt-4o-mini:
-      input_per_1m: 0.15
-      output_per_1m: 0.60
-    gpt-4o:
-      input_per_1m: 5.00
-      output_per_1m: 15.00
+    gpt-6-luna:
+      input_per_1m: 0.10
+      output_per_1m: 0.50
+    gpt-6.1-terra:
+      input_per_1m: 1.00
+      output_per_1m: 5.00
+    gpt-6.2-sol:
+      input_per_1m: 2.00
+      output_per_1m: 10.00
   anthropic:
-    claude-3-5-haiku-latest:
-      input_per_1m: 0.80
-      output_per_1m: 4.00
-    claude-3-5-sonnet-latest:
-      input_per_1m: 3.00
-      output_per_1m: 15.00
+    # For prompts up to 100K tokens. Longer prompts cost 0.50 / 2.50.
+    claude-haiku-5-5:
+      input_per_1m: 0.10
+      output_per_1m: 0.50
+    claude-sonnet-5-6:
+      input_per_1m: 2.00
+      output_per_1m: 10.00
   groq:
-    llama-3.1-8b-instant:
-      input_per_1m: 0.05
-      output_per_1m: 0.08
-    llama-3.3-70b-versatile:
-      input_per_1m: 0.59
-      output_per_1m: 0.79
+    openai/gpt-oss-20b:
+      input_per_1m: 0.17
+      output_per_1m: 0.36
+    openai/gpt-oss-120b:
+      input_per_1m: 0.33
+      output_per_1m: 0.71
   ollama:
-    llama3.1:
+    llama3.2:
       input_per_1m: 0.00
       output_per_1m: 0.00
-    mistral:
-      input_per_1m: 0.00
-      output_per_1m: 0.00
-    qwen2.5-coder:
+    qwen3-coder:
       input_per_1m: 0.00
       output_per_1m: 0.00

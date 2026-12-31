@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import httpx
 from pydantic import ValidationError
 
-from app.config import Settings, default_model_for_provider
+from app.config import Settings, configured_models, default_model_for_provider
 from app.schemas import ChatCompletionRequest, RouterDecision
+
+logger = logging.getLogger(__name__)
 
 
 def estimated_tokens_from_text(text: str) -> int:
@@ -55,8 +58,18 @@ class RouterAgent:
             raise RuntimeError("ROUTER_PROVIDER must be 'openai', 'anthropic', or 'ollama'.")
 
         decision = self._parse_decision(raw)
-        if not decision.model:
-            decision.model = default_model_for_provider(self.routing_config, decision.provider)
+        if decision.model not in configured_models(self.routing_config, decision.provider):
+            try:
+                default = default_model_for_provider(self.routing_config, decision.provider)
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
+            logger.warning(
+                "Router Agent chose %s model %r, which is not in routing.yaml. Using %s.",
+                decision.provider,
+                decision.model,
+                default,
+            )
+            decision.model = default
         return decision
 
     def _system_prompt(self) -> str:
@@ -66,8 +79,9 @@ You are the Router Agent for a multi-provider LLM gateway.
 Your only job is to read the routing.yaml configuration and the incoming request metadata,
 then choose exactly one downstream provider and model.
 
-Return only strict JSON with this schema:
-{{"provider":"openai|anthropic|groq|ollama","model":"model-name","reason":"brief human-readable reason"}}
+Return only strict JSON. "provider" is openai, anthropic, groq, or ollama.
+"model" is copied exactly from that provider's entry under "models" in routing.yaml.
+{{"provider":"...","model":"...","reason":"brief human-readable reason"}}
 
 Do not answer the user's request. Do not include markdown. Do not invent providers.
 The Python service will log your JSON decision before invoking the selected MCP tool.
@@ -84,13 +98,14 @@ routing.yaml:
 
         body = {
             "model": self.settings.router_model,
-            "temperature": 0,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": self._system_prompt()},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=True)},
             ],
         }
+        if self.settings.router_effort:
+            body["reasoning_effort"] = self.settings.router_effort
         async with httpx.AsyncClient(timeout=self.settings.router_timeout_seconds) as client:
             response = await client.post(
                 "https://api.openai.com/v1/chat/completions",
@@ -107,8 +122,8 @@ routing.yaml:
 
         body = {
             "model": self.settings.router_model,
-            "temperature": 0,
-            "max_tokens": 512,
+            # Thinking counts toward this limit, so leave room for it before the JSON.
+            "max_tokens": 4096,
             "system": self._system_prompt(),
             "messages": [
                 {
@@ -117,6 +132,8 @@ routing.yaml:
                 }
             ],
         }
+        if self.settings.router_effort:
+            body["output_config"] = {"effort": self.settings.router_effort}
         async with httpx.AsyncClient(timeout=self.settings.router_timeout_seconds) as client:
             response = await client.post(
                 "https://api.anthropic.com/v1/messages",
@@ -142,6 +159,7 @@ routing.yaml:
             ],
             "stream": False,
             "format": "json",
+            "options": {"temperature": 0},
         }
         async with httpx.AsyncClient(timeout=self.settings.router_timeout_seconds) as client:
             response = await client.post(
@@ -160,7 +178,10 @@ routing.yaml:
             end = raw.rfind("}")
             if start == -1 or end == -1 or end <= start:
                 raise RuntimeError(f"Router Agent did not return JSON: {raw}") from None
-            parsed = json.loads(raw[start : end + 1])
+            try:
+                parsed = json.loads(raw[start : end + 1])
+            except json.JSONDecodeError:
+                raise RuntimeError(f"Router Agent did not return JSON: {raw}") from None
 
         try:
             return RouterDecision.model_validate(parsed)

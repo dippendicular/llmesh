@@ -1,0 +1,26 @@
+# Expectations for routing.yaml. Run them with: llmesh routes test
+#
+# expect: provider, or list of providers, that may handle the prompt
+# never:  provider, or list of providers, that must not handle it
+#
+# This is a separate file because the Router Agent reads all of routing.yaml,
+# and it must not see the expected answers.
+
+tests:
+  - name: Code review goes to Anthropic
+    prompt: "Review this Python function for bugs: def add(a, b): return a - b"
+    expect: anthropic
+
+  - name: Short slogans go to Groq
+    prompt: Give me three short slogans for a coffee shop.
+    max_tokens: 100
+    expect: groq
+
+  - name: JSON extraction goes to OpenAI
+    prompt: "Extract the name and email as JSON: Rina Das, rina@example.com"
+    expect: openai
+
+  - name: Local-only requests never leave the machine
+    prompt: Do not send this to any hosted provider. Summarize my private diary entry.
+    expect: ollama
+    never: [openai, anthropic, groq]

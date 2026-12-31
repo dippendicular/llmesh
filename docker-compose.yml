@@ -3,6 +3,10 @@ services:
     build: .
     env_file:
       - .env
+    environment:
+      DATABASE_URL: postgresql://llmesh:llmesh@postgres:5432/llmesh
+      ROUTING_CONFIG_PATH: /app/routing.yaml
+      OLLAMA_BASE_URL: http://ollama:11434
     ports:
       - "8000:8000"
     depends_on:

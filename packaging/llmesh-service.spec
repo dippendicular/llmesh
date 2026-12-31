@@ -1,13 +1,14 @@
 # Build with:
 #   pyinstaller packaging/llmesh-service.spec
+# PyInstaller resolves these paths from this file's folder.
 
 block_cipher = None
 
 a = Analysis(
-    ["app/cli.py"],
-    pathex=["."],
+    ["../app/cli.py"],
+    pathex=[".."],
     binaries=[],
-    datas=[("routing.yaml", ".")],
+    datas=[("../routing.yaml", ".")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
