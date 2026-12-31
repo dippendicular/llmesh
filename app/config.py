@@ -16,7 +16,8 @@ class Settings(BaseSettings):
     routing_config_path: str = "routing.yaml"
 
     router_provider: str = "openai"
-    router_model: str = "gpt-4o-mini"
+    router_model: str = "gpt-6-luna"
+    router_effort: str | None = "low"
 
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
@@ -62,6 +63,12 @@ def default_model_for_provider(config: dict[str, Any], provider: str) -> str:
     if not default:
         raise ValueError(f"routing.yaml must define models.{provider}.default")
     return str(default)
+
+
+def configured_models(config: dict[str, Any], provider: str) -> set[str]:
+    entry = (config.get("models") or {}).get(provider) or {}
+    names = [entry.get("default"), *(entry.get("alternatives") or [])]
+    return {str(name) for name in names if name}
 
 
 def estimate_cost(

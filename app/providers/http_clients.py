@@ -7,6 +7,9 @@ import httpx
 from app.config import estimate_cost
 from app.schemas import ChatMessage, ProviderResult, TokenUsage
 
+# Anthropic stop reasons in OpenAI terms. Anything else is a normal stop.
+ANTHROPIC_FINISH_REASONS = {"max_tokens": "length", "refusal": "content_filter"}
+
 
 def _messages_payload(messages: list[ChatMessage] | list[dict[str, str]]) -> list[dict[str, str]]:
     payload: list[dict[str, str]] = []
@@ -47,10 +50,9 @@ async def openai_chat(
         "model": model,
         "messages": _messages_payload(messages),
     }
-    if temperature is not None:
-        body["temperature"] = temperature
+    # temperature is not forwarded: reasoning models reject anything but the default.
     if max_tokens is not None:
-        body["max_tokens"] = max_tokens
+        body["max_completion_tokens"] = max_tokens
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(
@@ -61,7 +63,8 @@ async def openai_chat(
         response.raise_for_status()
         raw = response.json()
 
-    content = raw["choices"][0]["message"]["content"] or ""
+    choice = raw["choices"][0]
+    content = choice["message"]["content"] or ""
     usage = _openai_like_usage(raw)
     return ProviderResult(
         provider="openai",
@@ -75,6 +78,7 @@ async def openai_chat(
             usage.prompt_tokens,
             usage.completion_tokens,
         ),
+        finish_reason=choice.get("finish_reason") or "stop",
         raw=raw,
     )
 
@@ -99,7 +103,7 @@ async def groq_chat(
     if temperature is not None:
         body["temperature"] = temperature
     if max_tokens is not None:
-        body["max_tokens"] = max_tokens
+        body["max_completion_tokens"] = max_tokens
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(
@@ -110,7 +114,8 @@ async def groq_chat(
         response.raise_for_status()
         raw = response.json()
 
-    content = raw["choices"][0]["message"]["content"] or ""
+    choice = raw["choices"][0]
+    content = choice["message"]["content"] or ""
     usage = _openai_like_usage(raw)
     return ProviderResult(
         provider="groq",
@@ -124,6 +129,7 @@ async def groq_chat(
             usage.prompt_tokens,
             usage.completion_tokens,
         ),
+        finish_reason=choice.get("finish_reason") or "stop",
         raw=raw,
     )
 
@@ -152,12 +158,12 @@ async def anthropic_chat(
     body: dict[str, Any] = {
         "model": model,
         "messages": anthropic_messages,
-        "max_tokens": max_tokens or 1024,
+        "max_tokens": max_tokens or 16000,
     }
     if system_parts:
         body["system"] = "\n\n".join(system_parts)
-    if temperature is not None:
-        body["temperature"] = temperature
+    # Current Claude models reject a non-default temperature, and the caller cannot know
+    # which provider the router will pick, so it is not forwarded.
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(
@@ -192,6 +198,7 @@ async def anthropic_chat(
             usage.prompt_tokens,
             usage.completion_tokens,
         ),
+        finish_reason=ANTHROPIC_FINISH_REASONS.get(raw.get("stop_reason"), "stop"),
         raw=raw,
     )
 
@@ -243,5 +250,6 @@ async def ollama_chat(
             usage.prompt_tokens,
             usage.completion_tokens,
         ),
+        finish_reason="length" if raw.get("done_reason") == "length" else "stop",
         raw=raw,
     )

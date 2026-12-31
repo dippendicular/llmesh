@@ -1,18 +1,19 @@
 # LLMesh
 
-LLMesh is a multi-provider LLM router you can use in several ways:
-
-- as an HTTP service with an OpenAI-compatible chat endpoint
-- as a desktop/background executable service
-- as a Python library object
-- as a VS Code agentic coding extension backend
-- as a standalone FastMCP provider-tool server
-
-The routing logic is still plain English in `routing.yaml`. Operators edit YAML rules; the Router Agent reads those rules and returns a structured decision:
+LLMesh sends each LLM request to OpenAI, Anthropic, Groq, or Ollama, following rules you write in
+plain English in `routing.yaml`. A Router Agent, itself an LLM, reads the rules and picks the provider
+and model:
 
 ```json
-{"provider":"anthropic","model":"claude-3-5-haiku-latest","reason":"The request is coding-agent work."}
+{"provider":"anthropic","model":"claude-haiku-5-5","reason":"The request is coding-agent work."}
 ```
+
+Before you deploy a rule change, `llmesh routes diff` replays logged requests and shows which ones
+would move to another provider and the estimated cost difference. See
+[Test And Preview Routing Rules](#test-and-preview-routing-rules).
+
+You can run LLMesh as an HTTP service with a chat endpoint in the OpenAI format, a Windows exe, a
+Python library, the backend for the VS Code extension, or a FastMCP server.
 
 ## Architecture
 
@@ -51,7 +52,7 @@ Set at least a Router Agent provider:
 
 ```bash
 ROUTER_PROVIDER=openai
-ROUTER_MODEL=gpt-4o-mini
+ROUTER_MODEL=gpt-6-luna
 OPENAI_API_KEY=...
 ```
 
@@ -80,6 +81,10 @@ curl http://localhost:8000/v1/chat/completions \
     "max_tokens": 300
   }'
 ```
+
+`max_tokens` includes reasoning on models that reason, so a small value can return an empty answer
+with `finish_reason: "length"`. `temperature` is sent only to Groq and Ollama, because current OpenAI
+and Anthropic reasoning models can reject it.
 
 Decision-only API:
 
@@ -122,15 +127,16 @@ Safe local mode restricts downstream provider use:
 llmesh chat "Analyze this private code" --safe --allowed-provider ollama
 ```
 
-For fully local routing, also set `ROUTER_PROVIDER=ollama` and `ROUTER_MODEL` to a local model available in Ollama.
+For fully local routing, also set `ROUTER_PROVIDER=ollama` and `ROUTER_MODEL` to a local model available in Ollama. On slow hardware, raise `ROUTER_TIMEOUT_SECONDS` too.
 
-Build a Windows-friendly executable:
+Build a Windows exe:
 
 ```bash
 pyinstaller packaging/llmesh-service.spec
 ```
 
-Install the exe as a Windows service:
+Run the exe in the background from startup. The script registers a scheduled task and needs an
+administrator PowerShell:
 
 ```powershell
 .\scripts\install-windows-service.ps1 -ExePath .\dist\llmesh-service.exe -Port 8000
@@ -226,7 +232,7 @@ rules:
     instruction: Use Anthropic for coding-agent work, code review, diff analysis, architecture critique, refactoring advice, or subtle reasoning about bugs.
 ```
 
-Good rules sound like operator guidance:
+More examples:
 
 ```yaml
 - instruction: Prefer Groq for short creative tasks under 500 output tokens.
@@ -234,46 +240,144 @@ Good rules sound like operator guidance:
 - instruction: Use OpenAI for structured JSON extraction and tool-friendly workflows.
 ```
 
-The `models` section lists allowed models per provider. The `pricing` section powers estimated cost logs and cost-aware routing instructions.
+The `models` section lists allowed models per provider. If the Router Agent names any other model,
+LLMesh logs a warning and uses that provider's default. The `pricing` section is used for cost
+estimates, and the Router Agent can read it when a rule mentions cost.
 
 ## Test And Preview Routing Rules
 
-Rules are plain English, so a small wording change can move traffic you did not mean to move.
-Check a change before you deploy it. Both commands call only the Router Agent, never a
-downstream provider.
+Say you add this rule, thinking of blog posts:
 
-Pin the behavior you care about in `routing.tests.yaml`:
+```yaml
+- instruction: Use Anthropic Sonnet for writing tasks.
+```
+
+The Router Agent may count slogans and tweets as writing too, and move them from Groq to a model
+that costs more. No request fails, so you would only notice on the bill.
+
+Two commands catch this before you deploy. They call the Router Agent but not the provider that
+would answer the prompt, and they do not change your live rules.
+
+### Preview a change: `routes diff`
+
+The HTTP service logs every routed request to PostgreSQL. Copy `routing.yaml` to
+`routing.new.yaml`, edit the copy, and replay the latest requests under both files:
+
+```bash
+llmesh routes diff routing.new.yaml --limit 50
+```
+
+Example output:
+
+```text
+50 requests replayed: 17 moved, 32 unchanged, 1 unstable, 0 errors
+  groq -> anthropic: 17
+
+MOVED x12  Give me three slogans for a coffee shop
+  before: groq/openai/gpt-oss-20b
+  after:  anthropic/claude-sonnet-5-6
+  why:    The request is a writing task, and the rules send writing to Anthropic.
+
+MOVED x5  Rewrite this tweet so it sounds friendlier
+  before: groq/openai/gpt-oss-20b
+  after:  anthropic/claude-sonnet-5-6
+  why:    The request is a writing task, and the rules send writing to Anthropic.
+
+UNSTABLE x1  Suggest a title for my blog post
+  before: groq/openai/gpt-oss-20b
+  after:  anthropic/claude-sonnet-5-6
+  why:    The request is a writing task.
+
+Estimated cost at logged token counts: $0.006340 -> $0.058160 (+$0.051820)
+```
+
+The new rule is too broad: these requests would cost about nine times as much. Narrow it to "blog
+posts" and run the command again. When the result looks right, replace `routing.yaml` and restart
+the service.
+
+`x12` means the same prompt was logged 12 times. A request is `MOVED` when its provider or model
+changes. Because a language model can answer the same question differently twice, each difference is
+asked up to two more times under both files. If either file disagrees with itself, the request is
+`UNSTABLE`, and the difference may have nothing to do with your edit.
+
+| Option | Effect |
+|---|---|
+| `--limit 100` | Replay this many logged requests. Default: 50. |
+| `--max-moved 10` | Exit with code 1 if more than 10 requests move. |
+| `--base old.yaml` | Compare against this file instead of `ROUTING_CONFIG_PATH`. |
+| `--tests routing.tests.yaml` | Replay prompts from a tests file. Needs no database and shows no cost. |
+| `--concurrency 1` | Router calls at the same time. Default: 4. Lower it for a local model. |
+
+### Check known prompts: `routes test`
+
+List the routes that must not change in `routing.tests.yaml`:
 
 ```yaml
 tests:
-  - name: Local-only requests never leave the machine
+  - name: Short slogans go to Groq
+    prompt: Give me three short slogans for a coffee shop.
+    max_tokens: 100
+    expect: groq
+
+  - name: Private text is not answered by a hosted provider
     prompt: Do not send this to any hosted provider. Summarize my private diary entry.
-    expect: ollama
     never: [openai, anthropic, groq]
 ```
 
-```bash
-llmesh routes test            # exits 1 if any test fails, so it works in CI
-llmesh routes test --runs 3   # every run must pass, which catches unstable rules
-```
-
-Copy `routing.yaml`, edit the copy, and replay logged requests under both versions:
+`expect` names the providers that may handle the prompt, and `never` names those that must not. Each
+test needs at least one of them. `max_tokens` is optional. Tests check the provider, not the model.
 
 ```bash
-llmesh routes diff routing.new.yaml --limit 100
-llmesh routes diff routing.new.yaml --max-moved 10                # fail if more than 10 move
-llmesh routes diff routing.new.yaml --tests routing.tests.yaml    # no database needed
+llmesh routes test                             # current rules
+llmesh routes test --config routing.new.yaml   # a change you have not deployed
+llmesh routes test --runs 3                    # ask 3 times; every answer must pass
 ```
 
-The output lists each request that would move, the reason, and the estimated cost change.
-A difference is asked again before it counts as moved. If the router disagrees with itself
-under the same rules, the request is reported as unstable.
+```text
+PASS  Code review goes to Anthropic
+FAIL  Short slogans go to Groq
+      expected groq, got anthropic/claude-sonnet-5-6 (The request asks for writing.)
+```
 
-Limits to know about:
+Keep the tests out of `routing.yaml`. The Router Agent reads that whole file and would see the
+expected answers.
 
-- The log keeps only the last user message, so multi-turn requests are replayed without history.
-- Replaying sends logged prompts to your `ROUTER_PROVIDER` again and uses router tokens.
-- Cost uses logged token counts. A different model may write a longer or shorter answer.
+### CI
+
+Both commands exit with 0 on success, 1 if a test or router call fails or too many requests move,
+and 2 if they cannot run, for example because a file is missing. A GitHub Actions job:
+
+```yaml
+name: routing
+on:
+  pull_request:
+    paths: [routing.yaml, routing.tests.yaml]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - run: llmesh routes test --runs 3
+        env:
+          ROUTER_PROVIDER: openai
+          ROUTER_MODEL: gpt-6-luna
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
+
+### Limits
+
+- A replay sends logged prompts to your `ROUTER_PROVIDER` again. Live requests go there too, even
+  when Ollama answers them, so private prompts need a local router as well.
+- A diff makes 2 router calls per distinct prompt, and up to 6 when the answers differ.
+- The log keeps only the last user message. A request that depended on earlier messages may route
+  differently in a replay.
+- The cost uses logged token counts, but another model may write a longer or shorter answer. Models
+  without a price in `routing.yaml` are left out and listed.
+- These commands check where a request goes, not whether the answer is good.
 
 ## Adding A Provider MCP Tool
 
@@ -281,7 +385,7 @@ Limits to know about:
 2. Implement an async HTTP wrapper in `app/providers/http_clients.py` returning `ProviderResult`.
 3. Add a FastMCP tool in `app/providers/mcp_tools.py`.
 4. Add the provider to `ProviderName` in `app/schemas.py`.
-5. Add the tool implementation to `invoke_provider_tool`.
+5. Call the wrapper from `invoke_provider_tool`.
 6. Add `models` and optional `pricing` entries to `routing.yaml`.
 7. Update the Router Agent schema prompt in `app/router_agent.py`.
 

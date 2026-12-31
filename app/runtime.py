@@ -129,6 +129,8 @@ class LLMeshRuntime:
                 messages=[message.model_dump() for message in request_body.messages],
                 max_tokens=request_body.max_tokens,
                 temperature=request_body.temperature,
+                settings=self.settings,
+                routing_config=self.routing_config,
             )
         except (RuntimeError, ValueError, httpx.HTTPError) as exc:
             latency_ms = (time.perf_counter() - start) * 1000
@@ -156,7 +158,7 @@ class LLMeshRuntime:
                 ChatChoice(
                     index=0,
                     message=ChatMessage(role="assistant", content=result.content),
-                    finish_reason="stop",
+                    finish_reason=result.finish_reason,
                 )
             ],
             usage=result.usage,

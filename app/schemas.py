@@ -4,7 +4,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 ProviderName = Literal["openai", "anthropic", "groq", "ollama"]
 
 
@@ -27,7 +26,7 @@ class ChatCompletionRequest(BaseModel):
 
 class RouterDecision(BaseModel):
     provider: ProviderName
-    model: str
+    model: str = ""
     reason: str
 
 
@@ -43,6 +42,7 @@ class ProviderResult(BaseModel):
     content: str
     usage: TokenUsage = Field(default_factory=TokenUsage)
     estimated_cost: float = 0.0
+    finish_reason: str = "stop"
     raw: dict[str, Any] = Field(default_factory=dict)
 
 

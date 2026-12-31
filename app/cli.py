@@ -4,8 +4,10 @@ import argparse
 import asyncio
 import json
 from collections.abc import Sequence
+from typing import get_args
 
 import asyncpg
+import httpx
 import uvicorn
 
 from app.config import Settings, load_routing_config
@@ -21,6 +23,7 @@ from app.replay import (
 )
 from app.router_agent import RouterAgent
 from app.runtime import SafeModeViolation
+from app.schemas import ProviderName
 from app.sdk import LLMesh
 
 
@@ -40,13 +43,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     chat.add_argument("prompt")
     chat.add_argument("--max-tokens", type=int, default=500)
     chat.add_argument("--safe", action="store_true", help="Allow only local/safe providers.")
-    chat.add_argument("--allowed-provider", action="append", default=["ollama"])
+    _add_allowed_provider(chat)
 
     decide = subcommands.add_parser("decide", help="Return only the router decision.")
     decide.add_argument("prompt")
     decide.add_argument("--max-tokens", type=int, default=500)
     decide.add_argument("--safe", action="store_true")
-    decide.add_argument("--allowed-provider", action="append", default=["ollama"])
+    _add_allowed_provider(decide)
 
     routes = subcommands.add_parser("routes", help="Test and preview routing rules.")
     route_commands = routes.add_subparsers(dest="routes_command", required=True)
@@ -70,30 +73,28 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.command == "serve":
-        uvicorn.run("app.main:app", host=args.host, port=args.port, reload=args.reload)
+        if args.reload:
+            uvicorn.run("app.main:app", host=args.host, port=args.port, reload=True)
+            return
+        # A real import, not a string, so PyInstaller bundles the HTTP app.
+        from app.main import app as http_app
+
+        uvicorn.run(http_app, host=args.host, port=args.port)
         return
 
-    if args.command == "chat":
-        result = asyncio.run(
-            _chat(
-                args.prompt,
-                max_tokens=args.max_tokens,
-                safe=args.safe,
-                allowed_providers=args.allowed_provider,
+    if args.command in ("chat", "decide"):
+        command = _chat if args.command == "chat" else _decide
+        try:
+            result = asyncio.run(
+                command(
+                    args.prompt,
+                    max_tokens=args.max_tokens,
+                    safe=args.safe,
+                    allowed_providers=args.allowed_provider or ["ollama"],
+                )
             )
-        )
-        print(result)
-        return
-
-    if args.command == "decide":
-        result = asyncio.run(
-            _decide(
-                args.prompt,
-                max_tokens=args.max_tokens,
-                safe=args.safe,
-                allowed_providers=args.allowed_provider,
-            )
-        )
+        except (OSError, RuntimeError, ValueError, httpx.HTTPError) as exc:
+            parser.exit(2, f"llmesh: {str(exc) or type(exc).__name__}\n")
         print(result)
         return
 
@@ -106,6 +107,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(output)
         if not ok:
             raise SystemExit(1)
+
+
+def _add_allowed_provider(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--allowed-provider",
+        action="append",
+        choices=get_args(ProviderName),
+        help="Provider that --safe may use. Repeat for more than one. Default: ollama.",
+    )
 
 
 def _positive_int(value: str) -> int:

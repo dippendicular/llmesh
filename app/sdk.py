@@ -106,9 +106,16 @@ class LLMesh:
 class LLMeshClient:
     """HTTP client for using a running LLMesh service from another app."""
 
-    def __init__(self, base_url: str = "http://localhost:8000", api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://localhost:8000",
+        api_key: str | None = None,
+        # Longer than the service's default router (30s) and provider (90s) timeouts together.
+        timeout: float = 150.0,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        self.timeout = timeout
 
     async def chat(
         self,
@@ -126,7 +133,7 @@ class LLMeshClient:
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(
                 f"{self.base_url}/v1/chat/completions",
                 headers=headers,
@@ -144,7 +151,7 @@ class LLMeshClient:
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": max_tokens,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(
                 f"{self.base_url}/v1/router/decision",
                 headers=headers,

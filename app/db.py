@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 import json
+from collections.abc import Mapping
 from typing import Any
 
 import asyncpg
-
 
 CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS decision_logs (

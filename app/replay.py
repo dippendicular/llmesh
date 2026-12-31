@@ -19,7 +19,7 @@ import httpx
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.config import estimate_cost
+from app.config import configured_models, estimate_cost
 from app.schemas import ChatCompletionRequest, ChatMessage, ProviderName, RouterDecision
 
 Decide = Callable[[ChatCompletionRequest], Awaitable[RouterDecision]]
@@ -114,19 +114,13 @@ def _request(prompt: str, max_tokens: int | None) -> ChatCompletionRequest:
     )
 
 
-def _configured_models(config: dict[str, Any], provider: str) -> set[str]:
-    entry = (config.get("models") or {}).get(provider) or {}
-    names = [entry.get("default"), *(entry.get("alternatives") or [])]
-    return {str(name) for name in names if name}
-
-
 async def _ask(decide: Decide, config: dict[str, Any], request: ChatCompletionRequest):
     """Return a decision, or raise RuntimeError with a readable reason."""
     try:
         decision = await decide(request)
     except (RuntimeError, ValueError, httpx.HTTPError) as exc:
         raise RuntimeError(f"router failed: {exc or type(exc).__name__}") from exc
-    if decision.model not in _configured_models(config, decision.provider):
+    if decision.model not in configured_models(config, decision.provider):
         raise RuntimeError(
             f"router chose {decision.provider}/{decision.model}, which is not in the models list"
         )
