@@ -142,6 +142,7 @@ routing.yaml:
             ],
             "stream": False,
             "format": "json",
+            "options": {"temperature": 0},
         }
         async with httpx.AsyncClient(timeout=self.settings.router_timeout_seconds) as client:
             response = await client.post(
@@ -160,7 +161,10 @@ routing.yaml:
             end = raw.rfind("}")
             if start == -1 or end == -1 or end <= start:
                 raise RuntimeError(f"Router Agent did not return JSON: {raw}") from None
-            parsed = json.loads(raw[start : end + 1])
+            try:
+                parsed = json.loads(raw[start : end + 1])
+            except json.JSONDecodeError:
+                raise RuntimeError(f"Router Agent did not return JSON: {raw}") from None
 
         try:
             return RouterDecision.model_validate(parsed)

@@ -102,6 +102,7 @@ class LLMeshRuntime:
         metadata: dict[str, Any] = {
             "client_host": client_host,
             "requested_model": request_body.model,
+            "max_tokens": request_body.max_tokens,
             "user": request_body.user,
             "request_metadata": request_body.metadata,
             "safe_mode": self.safe_policy.enabled,

@@ -236,6 +236,45 @@ Good rules sound like operator guidance:
 
 The `models` section lists allowed models per provider. The `pricing` section powers estimated cost logs and cost-aware routing instructions.
 
+## Test And Preview Routing Rules
+
+Rules are plain English, so a small wording change can move traffic you did not mean to move.
+Check a change before you deploy it. Both commands call only the Router Agent, never a
+downstream provider.
+
+Pin the behavior you care about in `routing.tests.yaml`:
+
+```yaml
+tests:
+  - name: Local-only requests never leave the machine
+    prompt: Do not send this to any hosted provider. Summarize my private diary entry.
+    expect: ollama
+    never: [openai, anthropic, groq]
+```
+
+```bash
+llmesh routes test            # exits 1 if any test fails, so it works in CI
+llmesh routes test --runs 3   # every run must pass, which catches unstable rules
+```
+
+Copy `routing.yaml`, edit the copy, and replay logged requests under both versions:
+
+```bash
+llmesh routes diff routing.new.yaml --limit 100
+llmesh routes diff routing.new.yaml --max-moved 10                # fail if more than 10 move
+llmesh routes diff routing.new.yaml --tests routing.tests.yaml    # no database needed
+```
+
+The output lists each request that would move, the reason, and the estimated cost change.
+A difference is asked again before it counts as moved. If the router disagrees with itself
+under the same rules, the request is reported as unstable.
+
+Limits to know about:
+
+- The log keeps only the last user message, so multi-turn requests are replayed without history.
+- Replaying sends logged prompts to your `ROUTER_PROVIDER` again and uses router tokens.
+- Cost uses logged token counts. A different model may write a longer or shorter answer.
+
 ## Adding A Provider MCP Tool
 
 1. Add provider settings to `app/config.py`.
@@ -257,4 +296,5 @@ python -m app.providers.mcp_tools
 ```bash
 python -m compileall app
 ruff check .
+pytest
 ```

@@ -174,4 +174,5 @@ class Database:
 
         async with self._pool().acquire() as conn:
             rows = await conn.fetch(query, *args)
-            return [dict(row) for row in rows]
+            # asyncpg returns JSONB columns as text.
+            return [{**dict(row), "metadata": json.loads(row["metadata"])} for row in rows]
